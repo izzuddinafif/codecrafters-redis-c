@@ -1,4 +1,4 @@
-#include "types.h"
+#include "afif/types.h"
 #include <errno.h>
 #include <netinet/in.h>
 #include <netinet/ip.h>
@@ -68,17 +68,12 @@ int main() {
   } else {
     printf("received %zd bytes: %.*s\n", bytes_read, (int)bytes_read, buffer);
   }
-  if (bytes_read > 0) {
-    if (strncmp(buffer, "PING\r\n", 6) == 0) {
-      printf("Received PING command\n");
-      const char *response = "+PONG\r\n";
-      ssize_t bytes_sent = send(client_fd, response, strlen(response), 0);
-      if (bytes_sent == -1) {
-        printf("failed to send response: %s\n", strerror(errno));
-      } else {
-        printf("sent %zd bytes: %s\n", bytes_sent, response);
-      }
-    }
+  char msg[] = "+PONG\r\n";
+  ssize_t bytes_sent = send(client_fd, msg, sizeof msg - 1, 0);
+  if (bytes_sent == -1) {
+    printf("failed to send to socket: %s\n", strerror(errno));
+  } else {
+    printf("sent %zd bytes: %.*s\n", bytes_sent, (int)bytes_sent, msg);
   }
   close(client_fd);
   close(server_fd);
