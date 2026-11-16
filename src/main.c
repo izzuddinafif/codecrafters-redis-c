@@ -8,6 +8,31 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+int handle_client_connection(i32 client_fd) {
+  while (1) {
+    char buffer[1024];
+    ssize_t bytes_read = recv(client_fd, buffer, sizeof buffer, 0);
+    if (bytes_read == -1) {
+      printf("failed to read from socket: %s\n", strerror(errno));
+      break;
+    } else if (bytes_read == 0) {
+      printf("client closed the connection\n");
+      break;
+    } else {
+      printf("received %zd bytes: %.*s\n", bytes_read, (int)bytes_read, buffer);
+    }
+    const char *response = "+PONG\r\n";
+    ssize_t bytes_sent = send(client_fd, response, strlen(response), 0);
+    if (bytes_sent == -1) {
+      printf("failed to send response: %s\n", strerror(errno));
+      break;
+    }
+  }
+
+  close(client_fd);
+  return 0;
+}
+
 int main() {
   // Disable output buffering
   setbuf(stdout, NULL);
@@ -18,7 +43,6 @@ int main() {
   printf("Logs from your program will appear here!\n");
 
   i32 server_fd;
-  socklen_t client_addr_len;
   struct sockaddr_in client_addr;
 
   server_fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -54,29 +78,19 @@ int main() {
   }
 
   printf("Waiting for a client to connect...\n");
-  client_addr_len = sizeof client_addr;
+  while (1) {
+    socklen_t client_addr_len = sizeof client_addr;
+    i32 client_fd =
+        accept(server_fd, (struct sockaddr *)&client_addr, &client_addr_len);
+    if (client_fd == -1) {
+      printf("Accept failed: %s \n", strerror(errno));
+      continue;
+    }
 
-  i32 client_fd;
-  client_fd =
-      accept(server_fd, (struct sockaddr *)&client_addr, &client_addr_len);
+    printf("Client connected!\n");
+    handle_client_connection(client_fd);
+  }
 
-  printf("Client connected\n");
-  char buffer[1024];
-  ssize_t bytes_read = recv(client_fd, buffer, sizeof buffer, 0);
-  if (bytes_read == -1) {
-    printf("failed to read from socket: %s\n", strerror(errno));
-  } else {
-    printf("received %zd bytes: %.*s\n", bytes_read, (int)bytes_read, buffer);
-  }
-  char msg[] = "+PONG\r\n";
-  ssize_t bytes_sent = send(client_fd, msg, sizeof msg - 1, 0);
-  if (bytes_sent == -1) {
-    printf("failed to send to socket: %s\n", strerror(errno));
-  } else {
-    printf("sent %zd bytes: %.*s\n", bytes_sent, (int)bytes_sent, msg);
-  }
-  close(client_fd);
   close(server_fd);
-
   return 0;
 }
