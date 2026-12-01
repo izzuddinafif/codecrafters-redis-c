@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Run the official CodeCrafters tester against this repo.
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/cc-lib.sh"
+
+usage() {
+  cat <<EOF
+Usage: tools/cc-test <slug> [--only] [--debug]
+
+Runs the official CodeCrafters tester (.cc/$CC_TESTER_NAME) against this repo,
+the way 'codecrafters submit' does.
+
+  <slug>     stage slug (see tools/cc-list), or 'next' for the first
+             stage not passed yet (the one cc-list marks NEXT)
+  --only     run just <slug>. Default: every stage from #1 up to and
+             including <slug>, in course-definition.yml order
+  --debug    run with 'debug: true' in codecrafters.yml, restored afterwards
+  -h, --help show this help
+
+Runs .codecrafters/compile.sh first if it exists, as CodeCrafters does.
+On success the stages that ran are recorded in .cc/passed.txt.
+Exits with the tester's exit code (2 for usage errors / unknown slug).
+EOF
+}
+
+slug="" only=0 debug=0
+for arg in "$@"; do
+  case "$arg" in
+    -h | --help) usage; exit 0 ;;
+    --only) only=1 ;;
+    --debug) debug=1 ;;
+    -*) printf 'unknown option: %s\n\n' "$arg" >&2; usage >&2; exit 2 ;;
+    *)
+      [[ -z "$slug" ]] || { echo "error: give exactly one slug" >&2; exit 2; }
+      slug="$arg"
+      ;;
+  esac
+done
+[[ -n "$slug" ]] || { usage >&2; exit 2; }
+
+cc_require_course
+[[ -x "$CC_TESTER_BIN" ]] || cc_die "tester not built ($CC_TESTER_BIN). Run tools/cc-update."
+slug="$(cc_resolve_slug "$slug")"
+
+stages="$(cc_stages_tsv)"
+target_n="$(awk -F'\t' -v s="$slug" '$2 == s { print $1 }' <<<"$stages")"
+if [[ -z "$target_n" ]]; then
+  echo "Unknown stage slug: $slug" >&2
+  echo "Closest matches:" >&2
+  cc_suggest "$slug" >&2
+  exit 2
+fi
+
+if ((only)); then
+  selected="$(awk -F'\t' -v n="$target_n" '$1 == n' <<<"$stages")"
+else
+  selected="$(awk -F'\t' -v n="$target_n" '$1 <= n' <<<"$stages")"
+fi
+
+# Same prefix/title format codecrafters.io uses, e.g.
+#   [tester::#ZU2] Running tests for Stage #ZU2 (Handle concurrent clients)
+# so local and remote logs can be diffed line by line.
+test_cases_json="$(python3 -I -c '
+import sys, json
+cases = []
+for line in sys.stdin:
+    _n, slug, _ext, name, _diff = line.rstrip("\n").split("\t")
+    tag = slug.upper()
+    cases.append({"slug": slug, "tester_log_prefix": f"tester::#{tag}", "title": f"Stage #{tag} ({name})"})
+print(json.dumps(cases))
+' <<<"$selected")"
+
+# --debug flips codecrafters.yml temporarily. The backup lives in .cc/ so an
+# interrupted run (even kill -9) is repaired at the start of the next one.
+yml="$CC_ROOT/codecrafters.yml"
+yml_backup="$CC_DIR/codecrafters.yml.orig"
+restore_yml() {
+  if [[ -f "$yml_backup" ]]; then
+    cp -p "$yml_backup" "$yml" && rm -f "$yml_backup"
+  fi
+}
+if [[ -f "$yml_backup" ]]; then
+  echo "note: restoring codecrafters.yml left over from an interrupted --debug run" >&2
+  restore_yml
+fi
+if ((debug)); then
+  if grep -qE '^debug:[[:space:]]*true' "$yml"; then
+    : # already on
+  elif grep -qE '^debug:[[:space:]]*false' "$yml"; then
+    cp -p "$yml" "$yml_backup"
+    trap restore_yml EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    sed -i -E 's/^debug:([[:space:]]*)false/debug:\1true/' "$yml"
+  else
+    cc_die "codecrafters.yml has no 'debug: false' line to toggle"
+  fi
+fi
+
+# The tester runs your_program.sh in its own working directory, so start from
+# the repo root like CodeCrafters does.
+cd "$CC_ROOT"
+
+if [[ -f .codecrafters/compile.sh ]]; then
+  echo "==> .codecrafters/compile.sh"
+  if ! sh .codecrafters/compile.sh; then
+    echo "==> compile failed; tests not run" >&2
+    exit 1
+  fi
+fi
+
+count="$(wc -l <<<"$selected")"
+if ((only)); then
+  echo "==> $CC_TESTER_NAME: stage #$target_n ($slug) only"
+else
+  echo "==> $CC_TESTER_NAME: stages #1-#$target_n ($count stages, up to $slug)"
+fi
+
+set +e
+CODECRAFTERS_REPOSITORY_DIR="$CC_ROOT" \
+  CODECRAFTERS_TEST_CASES_JSON="$test_cases_json" \
+  "$CC_TESTER_BIN"
+rc=$?
+set -e
+
+if ((rc == 0)); then
+  touch "$CC_PASSED"
+  while IFS=$'\t' read -r _n s _rest; do
+    grep -qxF "$s" "$CC_PASSED" || echo "$s" >>"$CC_PASSED"
+  done <<<"$selected"
+fi
+exit "$rc"

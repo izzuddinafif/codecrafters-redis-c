@@ -1,0 +1,6 @@
+# Exact commits of the CodeCrafters repos in .cc/ (tools/cc-update, 2026-11-27)
+# <repo> <commit> <commit date> <url>
+redis-tester e7c10128f10c053a3d1c59bb6f6d137f0fc3a808 2026-09-02 https://github.com/codecrafters-io/redis-tester
+build-your-own-redis 09b175e62b02299d190465092d45aeaaa6435855 2026-10-18 https://github.com/codecrafters-io/build-your-own-redis
+tester-utils v0.4.15 (from redis-tester/go.mod)
+built-with go1.26.8

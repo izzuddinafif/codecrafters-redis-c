@@ -1,0 +1,2 @@
+# Keep these bash scripts LF even in a Windows checkout (CRLF breaks the shebang).
+* text eol=lf

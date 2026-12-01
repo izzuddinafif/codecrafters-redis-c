@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Clone or pull the tester and course repos, rebuild the tester, report stage changes.
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/cc-lib.sh"
+
+usage() {
+  cat <<EOF
+Usage: tools/cc-update
+
+  1. git pull (or clone, if missing) into .cc/:
+       $CC_TESTER_URL
+       $CC_COURSE_URL
+  2. Rebuild the tester: .cc/$CC_TESTER_NAME/dist/main.out
+  3. Write the exact commits to tools/cc-versions.txt
+  4. Print stages that were added, removed or renamed
+
+The course repo's solutions/ folder is kept out of the checkout (sparse
+checkout; the files are still in .git). To see it anyway:
+  git -C .cc/$CC_COURSE_NAME sparse-checkout disable
+EOF
+}
+
+case "${1:-}" in
+  -h | --help) usage; exit 0 ;;
+  "") ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+command -v git >/dev/null || cc_die "git not found"
+command -v go >/dev/null || cc_die "go not found (needed to build the tester)"
+python3 -I -c 'import yaml' 2>/dev/null || cc_die "python3 with PyYAML not found"
+
+mkdir -p "$CC_DIR"
+old_yml="$(mktemp)"
+trap 'rm -f "$old_yml"' EXIT
+if [[ -f "$CC_COURSE_YML" ]]; then cp "$CC_COURSE_YML" "$old_yml"; fi
+
+sync_repo() { # url dir
+  local url="$1" dir="$2" name old new
+  name="$(basename "$dir")"
+  if [[ -d "$dir/.git" ]]; then
+    old="$(git -C "$dir" rev-parse HEAD)"
+    git -C "$dir" pull --ff-only --quiet
+    new="$(git -C "$dir" rev-parse HEAD)"
+    if [[ "$old" == "$new" ]]; then
+      echo "==> $name: up to date (${new:0:7})"
+    else
+      echo "==> $name: ${old:0:7} -> ${new:0:7} ($(git -C "$dir" rev-list --count "$old..$new") new commits)"
+    fi
+  else
+    git clone --quiet "$url" "$dir"
+    echo "==> $name: cloned ($(git -C "$dir" rev-parse --short HEAD))"
+  fi
+}
+
+sync_repo "$CC_TESTER_URL" "$CC_TESTER_DIR"
+sync_repo "$CC_COURSE_URL" "$CC_COURSE_DIR"
+git -C "$CC_COURSE_DIR" sparse-checkout set --no-cone '/*' '!/solutions/'
+
+echo "==> building tester"
+(cd "$CC_TESTER_DIR" && go build -o dist/main.out ./cmd/tester)
+
+{
+  echo "# Exact commits of the CodeCrafters repos in .cc/ (tools/cc-update, $(date +%F))"
+  echo "# <repo> <commit> <commit date> <url>"
+  for dir in "$CC_TESTER_DIR" "$CC_COURSE_DIR"; do
+    printf '%s %s %s %s\n' "$(basename "$dir")" \
+      "$(git -C "$dir" rev-parse HEAD)" \
+      "$(git -C "$dir" log -1 --format=%cs)" \
+      "$(git -C "$dir" remote get-url origin)"
+  done
+  echo "tester-utils $(cd "$CC_TESTER_DIR" && go list -m -f '{{.Version}}' github.com/codecrafters-io/tester-utils) (from $CC_TESTER_NAME/go.mod)"
+  echo "built-with $(go version | awk '{ print $3 }')"
+} >"$CC_TOOLS/cc-versions.txt"
+echo "==> wrote tools/cc-versions.txt"
+
+python3 -I - "$old_yml" "$CC_COURSE_YML" <<'PY'
+import sys, yaml
+
+def load(path):
+    with open(path, encoding="utf-8") as f:
+        d = yaml.safe_load(f) or {}
+    return {s["slug"]: s["name"] for s in d.get("stages", [])}
+
+old, new = load(sys.argv[1]), load(sys.argv[2])
+if not old:
+    print(f"==> {len(new)} stages (no earlier copy to compare against)")
+    sys.exit()
+
+added = [s for s in new if s not in old]
+removed = [s for s in old if s not in new]
+renamed = [s for s in new if s in old and old[s] != new[s]]
+common_old = [s for s in old if s in new]
+common_new = [s for s in new if s in old]
+
+if not (added or removed or renamed or common_old != common_new):
+    print(f"==> stages unchanged ({len(new)})")
+    sys.exit()
+print(f"==> stages: {len(old)} -> {len(new)}")
+for s in added:
+    print(f"  added    {s}  {new[s]}")
+for s in removed:
+    print(f"  removed  {s}  {old[s]}")
+for s in renamed:
+    print(f"  renamed  {s}  {old[s]!r} -> {new[s]!r}")
+if common_old != common_new:
+    print("  order of existing stages changed (see tools/cc-list)")
+PY

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Print a stage's instructions from the course repo.
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/cc-lib.sh"
+
+usage() {
+  cat <<EOF
+Usage: tools/cc-stage <slug>
+
+Prints the stage's description from .cc/$CC_COURSE_NAME/stage_descriptions/.
+<slug> can be 'next' for the first stage not passed yet (marked NEXT in cc-list).
+Rendered with glow when it is installed and output is a terminal; raw
+Markdown otherwise (so it can be piped to grep, less, etc.).
+EOF
+}
+
+case "${1:-}" in
+  -h | --help) usage; exit 0 ;;
+  "" | -*) usage >&2; exit 2 ;;
+esac
+[[ $# -eq 1 ]] || { usage >&2; exit 2; }
+cc_require_course
+slug="$(cc_resolve_slug "$1")"
+
+row="$(cc_stage_row "$slug")"
+shopt -s nullglob
+files=("$CC_COURSE_DIR"/stage_descriptions/*-"$slug".md)
+if [[ -z "$row" || ${#files[@]} -eq 0 ]]; then
+  echo "Unknown stage slug: $slug" >&2
+  echo "Closest matches:" >&2
+  cc_suggest "$slug" >&2
+  exit 2
+fi
+
+IFS=$'\t' read -r n _slug ext name difficulty <<<"$row"
+header="Stage #$n: $name   [$slug · $ext · $difficulty]"
+
+if command -v glow >/dev/null && [[ -t 1 ]]; then
+  { printf '# %s\n\n' "$header"; cat "${files[0]}"; } | glow -
+else
+  printf '%s\n\n' "$header"
+  cat "${files[0]}"
+fi

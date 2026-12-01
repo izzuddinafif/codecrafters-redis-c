@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Table of every stage in the course, with local pass status.
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/cc-lib.sh"
+
+usage() {
+  cat <<EOF
+Usage: tools/cc-list
+
+Lists every stage in .cc/$CC_COURSE_NAME/course-definition.yml, in order:
+N, slug, extension, name, difficulty. Stages recorded in .cc/passed.txt get
+a check mark; the first stage that isn't passed is marked NEXT. Pass 'next'
+to cc-stage or cc-test to use that stage without typing its slug.
+EOF
+}
+
+case "${1:-}" in
+  -h | --help) usage; exit 0 ;;
+  "") ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+out="$(cc_stages_tsv | awk -F'\t' -v passed_file="$CC_PASSED" '
+  BEGIN {
+    while ((getline line < passed_file) > 0) passed[line] = 1
+    OFS = "\t"
+    print "N", "SLUG", "EXTENSION", "NAME", "DIFFICULTY", "STATUS"
+  }
+  {
+    status = "-"
+    if ($2 in passed) { status = "✓"; npass++ }
+    else if (!next_shown) { status = "NEXT"; next_shown = 1 }
+    print $1, $2, $3, $4, $5, status
+    total++
+  }
+  END { print "summary", npass + 0, total }
+')"
+
+head -n -1 <<<"$out" | column -t -s $'\t'
+read -r _ npass total <<<"$(tail -n 1 <<<"$out")"
+printf '\n%d/%d stages passed locally (.cc/passed.txt)\n' "$npass" "$total"
