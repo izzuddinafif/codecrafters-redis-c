@@ -70,8 +70,12 @@ void str_trim_whitespace_inplace(char *str) {
   str_trim_trailing_whitespace_inplace(str);
 }
 
-i32 str_to_int(const char *str, i32 *out) {
+i32 str_to_int(const char *str, i64 *out) {
   if (!str || !out || *str == '\0')
+    return 1;
+
+  // Reject leading whitespace (strtol skips spaces/tabs/newlines by default)
+  if (isspace((unsigned char)*str))
     return 1;
 
   char *end_ptr = NULL;
@@ -83,7 +87,24 @@ i32 str_to_int(const char *str, i32 *out) {
   if (str == end_ptr || *end_ptr != '\0')
     return 1;
 
-  *out = (i32)value;
+  *out = (i64)value;
+  return 0;
+}
+
+i32 str_to_u32(const char *str, u32 *out) {
+  if (!str || !out || !isdigit((unsigned char)*str))
+    return 1;
+
+  char *end_ptr = NULL;
+  errno = 0;
+  unsigned long value = strtoul(str, &end_ptr, 10);
+
+  if (errno == ERANGE || value > UINT32_MAX)
+    return 1;
+  if (str == end_ptr || *end_ptr != '\0')
+    return 1;
+
+  *out = (u32)value;
   return 0;
 }
 
@@ -100,5 +121,14 @@ void str_to_lower(char *str) {
     return;
   for (usize i = 0; str[i] != '\0'; i++) {
     str[i] = (char)tolower((unsigned char)str[i]);
+  }
+}
+
+void str_sanitize_newlines(char *dest, size_t len, const char *src) {
+  memcpy(dest, src, len);
+  for (size_t i = 0; i < len; i++) {
+    char *c = (dest + i);
+    if (*c == '\r' || *c == '\n')
+      *c = ' ';
   }
 }
